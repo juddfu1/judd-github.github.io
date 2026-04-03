@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>物料主数据管理系统 - 持久化存储</title>
+    <!-- Tailwind CSS + Font Awesome + 基础样式 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#165DFF',
+                        secondary: '#86909C',
+                        success: '#00B42A',
+                        warning: '#FF7D00',
+                        danger: '#F53F3F',
+                        light: '#F2F3F5',
+                        dark: '#1D2129'
+                    },
+                    fontFamily: {
+                        inter: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background: #f7f9fc;
+        }
+        .field-card {
+            transition: all 0.2s;
+            background: white;
+            border-radius: 12px;
+            border: 1px solid #e9ecef;
+            padding: 0.75rem 1rem;
+            margin-bottom: 1rem;
+        }
+        .field-card:hover {
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+            border-color: #cdd9ff;
+        }
+        .tab-close-btn {
+            margin-left: 8px;
+            font-size: 12px;
+            opacity: 0.6;
+            transition: 0.2s;
+        }
+        .tab-close-btn:hover {
+            opacity: 1;
+            color: #ef4444;
+        }
+        .tab-content {
+            animation: fadeSlide 0.2s ease-out;
+        }
+        @keyframes fadeSlide {
+            from {
+                opacity: 0;
+                transform: translateY(5px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        .required-star {
+            color: #f53f3f;
+            margin-left: 2px;
+        }
+    </style>
+</head>
+<body class="font-inter text-dark antialiased">
+
+<div class="container mx-auto px-4 py-6 max-w-7xl">
+    <header class="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h1 class="text-2xl md:text-3xl font-bold text-dark flex items-center gap-3">
+                <i class="fa fa-cubes text-primary"></i> 
+                物料主数据管理系统
+            </h1>
+            <p class="text-secondary text-sm mt-1">动态配置物料视图 · 字段增删改 · 自定义标签页 · 数据自动保存</p>
+        </div>
+        <div class="flex gap-3">
+            <button id="addNewTabBtn" class="px-5 py-2 bg-primary text-white rounded-lg hover:bg-blue-600 transition flex items-center gap-2 shadow-md">
+                <i class="fa fa-plus-circle"></i> 新增标签页
+            </button>
+        </div>
+    </header>
+
+    <div class="bg-white rounded-2xl shadow-lg overflow-hidden border border-gray-100">
+        <div class="border-b border-gray-200 bg-gray-50/80 overflow-x-auto">
+            <ul class="flex flex-nowrap md:flex-wrap items-center -mb-px text-sm font-medium" id="tabNavContainer"></ul>
+        </div>
+        <div id="tabContentContainer" class="p-5 md:p-6 bg-white min-h-[500px]"></div>
+        <div class="border-t border-gray-100 px-6 py-4 bg-gray-50/40 flex justify-end gap-3">
+            <button id="globalSaveBtn" class="px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 shadow-sm transition flex items-center gap-2">
+                <i class="fa fa-save"></i> 导出数据到控制台
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ---------- 工具函数 ----------
+    function generateId() {
+        return 'fld_' + Date.now() + '_' + Math.random().toString(36).substr(2, 8);
+    }
+
+    // 初始内置标签页及字段定义（用于首次加载或重置）
+    const getInitialTabs = () => [
+        {
+            id: "basic_tab",
+            name: "物料信息",
+            isBuiltin: true,
+            fields: [
+                { id: "sapCode", label: "SAP系统物料编码", type: "text", required: true, placeholder: "例如: 10000001", defaultValue: "" },
+                { id: "sapDescription", label: "SAP系统物料描述", type: "text", required: true, placeholder: "物料详细描述", defaultValue: "" },
+                { id: "materialType", label: "物料类型", type: "select", options: ["类型1", "类型2", "类型3"], required: true, defaultValue: "" },
+                { id: "plant", label: "工厂", type: "text", required: true, placeholder: "工厂代码", defaultValue: "" },
+                { id: "storageLocation", label: "库存地点", type: "text", required: true, placeholder: "仓库编号", defaultValue: "" },
+                { id: "baseUnit", label: "基本单位", type: "text", required: true, placeholder: "个/箱/千克", defaultValue: "" },
+                { id: "conversionUnit", label: "换算单位", type: "text", placeholder: "例如: 箱", defaultValue: "" },
+                { id: "conversionRelation", label: "换算关系", type: "text", placeholder: "1箱=10个", defaultValue: "" },
+                { id: "materialGroup", label: "物料组", type: "text", required: true, defaultValue: "" },
+                { id: "productHierarchy", label: "产品层次", type: "select", options: ["层级1", "层级2", "层级3"], required: true, defaultValue: "" },
+                { id: "purchaseMark", label: "统购自采标记", type: "select", options: ["10集采", "20自采"], required: true, defaultValue: "10集采" },
+                { id: "abcClassification", label: "ABC分类", type: "select", options: ["A重要物资", "B次重要物资", "C不重要物资"], defaultValue: "A重要物资" },
+                { id: "materialClassId", label: "物料分类编号", type: "text", required: true, defaultValue: "" }
+            ]
+        },
+        {
+            id: "sales_tab",
+            name: "销售视图",
+            isBuiltin: true,
+            fields: [
+                { id: "deliveryPlant", label: "交货工厂", type: "select", options: ["工厂1", "工厂2", "工厂3"], required: true, defaultValue: "" },
+                { id: "salesOrg", label: "销售组织", type: "select", options: ["组织1", "组织2"], required: true, defaultValue: "" },
+                { id: "distChannel", label: "分销渠道", type: "select", options: ["渠道1", "渠道2"], required: true, defaultValue: "" },
+                { id: "salesUnit", label: "销售单位", type: "text", placeholder: "箱/个", defaultValue: "" },
+                { id: "taxCategory", label: "税分类", type: "select", options: ["税种1(13%)", "税种2(9%)", "税种3(0%)"], required: true, defaultValue: "" },
+                { id: "glAccountGroup", label: "科目设置组", type: "select", options: ["01 主营业务收入", "02 其它业务收入-销售材料收入", "03其它业务收入-其它", "04其它业务收入-营养餐配餐", "05其它业务收入-代工收入", "06其它业务收入-非乳制品收入"], required: true, defaultValue: "01 主营业务收入" }
+            ]
+        },
+        {
+            id: "purchase_tab",
+            name: "采购视图",
+            isBuiltin: true,
+            fields: [
+                { id: "orderUnit", label: "订单单位", type: "text", placeholder: "例如: 个", defaultValue: "" },
+                { id: "batchManagement", label: "批次管理", type: "text", placeholder: "启用批次填：X", defaultValue: "" }
+            ]
+        },
+        {
+            id: "mrp_tab",
+            name: "MRP视图",
+            isBuiltin: true,
+            fields: [
+                { id: "mrpController", label: "MRP控制者", type: "text", placeholder: "MRP专员代码", defaultValue: "" },
+                { id: "isBackflush", label: "是否反冲", type: "text", placeholder: "外包装及内包装，反冲必填1", defaultValue: "" },
+                { id: "prodStorageLoc", label: "生产仓储地点", type: "text", placeholder: "生产仓代码", defaultValue: "" },
+                { id: "plannedDeliveryTime", label: "计划交货时间 (天)", type: "number", placeholder: "例如: 7", defaultValue: "" },
+                { id: "safetyStock", label: "安全库存", type: "number", placeholder: "最小库存量", defaultValue: "" }
+            ]
+        },
+        {
+            id: "plant_tab",
+            name: "工厂数据",
+            isBuiltin: true,
+            fields: [
+                { id: "warehouseUnit", label: "仓库发货单位", type: "text", placeholder: "发货批次单位", defaultValue: "" },
+                { id: "minShelfLife", label: "最小剩余货架寿命", type: "text", placeholder: "天数", defaultValue: "" },
+                { id: "totalShelfLife", label: "总货架寿命", type: "text", placeholder: "总保质期", defaultValue: "" },
+                { id: "shelfLifeUnit", label: "货架寿命单位", type: "select", options: ["D:天", "M:月", "Y:年"], defaultValue: "D:天" }
+            ]
+        },
+        {
+            id: "quality_tab",
+            name: "质量视图",
+            isBuiltin: true,
+            fields: [
+                { id: "inspectionType", label: "检验类型", type: "text", placeholder: "01采购检验", defaultValue: "" }
+            ]
+        }
+    ];
+
+    // ---------- 全局状态 ----------
+    let tabs = [];           // 标签页数组
+    let activeTabId = "";   // 当前激活的标签页ID
+    let fieldValuesMap = {}; // 存储字段值 key: `${tabId}_${fieldId}`
+
+    // ---------- 持久化存储 ----------
+    const STORAGE_KEY = "material_master_data";
+
+    function saveStateToLocalStorage() {
+        const state = {
+            tabs: tabs,
+            fieldValuesMap: fieldValuesMap,
+            activeTabId: activeTabId,
+            version: 1
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function loadStateFromLocalStorage() {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        try {
+            const state = JSON.parse(raw);
+            if (state.tabs && Array.isArray(state.tabs) && state.fieldValuesMap && state.activeTabId) {
+                return state;
+            }
+        } catch(e) { console.warn("读取缓存失败", e); }
+        return null;
+    }
+
+    // 初始化或恢复状态
+    function initState() {
+        const saved = loadStateFromLocalStorage();
+        if (saved) {
+            tabs = saved.tabs;
+            fieldValuesMap = saved.fieldValuesMap || {};
+            activeTabId = saved.activeTabId;
+            // 确保 activeTabId 有效
+            if (!tabs.find(t => t.id === activeTabId) && tabs.length) activeTabId = tabs[0].id;
+            if (!tabs.length) {
+                // 极少数情况
+                tabs = getInitialTabs();
+                activeTabId = tabs[0].id;
+                fieldValuesMap = {};
+            }
+        } else {
+            // 首次加载，使用初始数据
+            tabs = getInitialTabs();
+            activeTabId = tabs[0].id;
+            fieldValuesMap = {};
+        }
+    }
+
+    // 辅助: 获取字段存储key
+    function getFieldStorageKey(tabId, fieldId) {
+        return `${tabId}_${fieldId}`;
+    }
+
+    // 收集当前激活标签页的所有字段值到 fieldValuesMap
+    function collectCurrentValuesFromDOM(tabId) {
+        const container = document.getElementById(`tab-panel-${tabId}`);
+        if (!container) return;
+        const inputs = container.querySelectorAll('[data-field-id]');
+        inputs.forEach(input => {
+            const fieldId = input.getAttribute('data-field-id');
+            let value = '';
+            if (input.tagName === 'SELECT') {
+                value = input.value;
+            } else if (input.type === 'checkbox') {
+                value = input.checked ? 'true' : 'false';
+            } else {
+                value = input.value;
+            }
+            const key = getFieldStorageKey(tabId, fieldId);
+            fieldValuesMap[key] = value;
+        });
+    }
+
+    // 恢复字段值到DOM
+    function restoreFieldValues(tabId) {
+        const container = document.getElementById(`tab-panel-${tabId}`);
+        if (!container) return;
+        const inputs = container.querySelectorAll('[data-field-id]');
+        inputs.forEach(input => {
+            const fieldId = input.getAttribute('data-field-id');
+            const key = getFieldStorageKey(tabId, fieldId);
+            if (fieldValuesMap.hasOwnProperty(key)) {
+                const savedVal = fieldValuesMap[key];
+                if (input.tagName === 'SELECT') {
+                    input.value = savedVal;
+                } else if (input.type === 'checkbox') {
+                    input.checked = savedVal === 'true';
+                } else {
+                    input.value = savedVal;
+                }
+            } else {
+                // 尝试赋予默认值
+                const tab = tabs.find(t => t.id === tabId);
+                if (tab) {
+                    const fieldDef = tab.fields.find(f => f.id === fieldId);
+                    if (fieldDef && fieldDef.defaultValue) {
+                        input.value = fieldDef.defaultValue;
+                        fieldValuesMap[key] = fieldDef.defaultValue;
+                    }
+                }
+            }
+        });
+    }
+
+    // 全局保存（任何数据变动后调用）
+    function persistAndRender() {
+        saveStateToLocalStorage();
+        renderFullUI(); // 重新渲染以确保视图最新（但会丢失当前未保存的输入焦点，但为了数据一致性可以）
+        // 注意：频繁重新渲染可能导致输入框失焦，但我们在字段值变更时不会调用全量渲染，只在结构性变化时调用。
+        // 为了性能，我们将结构性变化（增删标签/字段）后调用 persistAndRender；值变化只保存不重绘。
+    }
+
+    // 仅保存状态，不重新渲染（用于字段值变更时）
+    function persistOnly() {
+        saveStateToLocalStorage();
+    }
+
+    // 渲染导航栏
+    function renderTabNav() {
+        const navContainer = document.getElementById('tabNavContainer');
+        if (!navContainer) return;
+        navContainer.innerHTML = '';
+        tabs.forEach((tab) => {
+            const li = document.createElement('li');
+            li.className = 'mr-1 relative';
+            const isActive = activeTabId === tab.id;
+            const btn = document.createElement('button');
+            btn.className = `inline-flex items-center gap-2 px-4 py-3 text-sm font-medium rounded-t-lg transition-all duration-200 
+                            ${isActive ? 'bg-white text-primary border-b-2 border-primary shadow-sm' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 border-b-2 border-transparent'}`;
+            btn.innerHTML = `<i class="fa ${getIconForTab(tab.name)} mr-1"></i><span>${escapeHtml(tab.name)}</span>`;
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                if (activeTabId === tab.id) return;
+                if (activeTabId) collectCurrentValuesFromDOM(activeTabId);
+                activeTabId = tab.id;
+                renderFullUI();
+                persistOnly();
+            };
+            li.appendChild(btn);
+            if (!tab.isBuiltin) {
+                const closeSpan = document.createElement('span');
+                closeSpan.className = 'tab-close-btn ml-1 text-gray-400 hover:text-red-500 cursor-pointer text-xs';
+                closeSpan.innerHTML = '<i class="fa fa-times-circle"></i>';
+                closeSpan.onclick = (e) => {
+                    e.stopPropagation();
+                    if (confirm(`确定要删除标签页“${tab.name}”吗？其中的所有字段将会丢失。`)) {
+                        deleteTabById(tab.id);
+                    }
+                };
+                li.appendChild(closeSpan);
+            }
+            navContainer.appendChild(li);
+        });
+        const tipSpan = document.createElement('li');
+        tipSpan.className = 'ml-auto text-xs text-gray-400 hidden md:flex items-center';
+        tipSpan.innerHTML = '<i class="fa fa-magic mr-1"></i> 数据自动保存，刷新页面不丢失';
+        navContainer.appendChild(tipSpan);
+    }
+
+    function getIconForTab(name) {
+        if (name.includes('物料')) return 'fa-info-circle';
+        if (name.includes('销售')) return 'fa-shopping-cart';
+        if (name.includes('采购')) return 'fa-truck';
+        if (name.includes('MRP')) return 'fa-line-chart';
+        if (name.includes('工厂')) return 'fa-industry';
+        if (name.includes('质量')) return 'fa-check-square-o';
+        return 'fa-folder-o';
+    }
+
+    function deleteTabById(tabId) {
+        const index = tabs.findIndex(t => t.id === tabId);
+        if (index === -1) return;
+        const tab = tabs[index];
+        if (tab.isBuiltin) {
+            alert("内置标签页不可删除！");
+            return;
+        }
+        Object.keys(fieldValuesMap).forEach(key => {
+            if (key.startsWith(tabId + '_')) delete fieldValuesMap[key];
+        });
+        tabs.splice(index, 1);
+        if (activeTabId === tabId) {
+            activeTabId = tabs.length ? tabs[0].id : null;
+            if (!activeTabId && tabs.length === 0) {
+                createDefaultTabWhenEmpty();
+            }
+        }
+        persistAndRender();
+    }
+
+    function createDefaultTabWhenEmpty() {
+        const newId = 'tab_' + Date.now();
+        tabs.push({
+            id: newId,
+            name: '新视图',
+            isBuiltin: false,
+            fields: []
+        });
+        activeTabId = newId;
+    }
+
+    // 渲染当前激活tab的内容
+    function renderActiveTabContent() {
+        const container = document.getElementById('tabContentContainer');
+        if (!container) return;
+        const currentTab = tabs.find(t => t.id === activeTabId);
+        if (!currentTab) {
+            container.innerHTML = '<div class="text-center text-gray-400 py-20">请选择一个标签页</div>';
+            return;
+        }
+        const fields = currentTab.fields;
+        let fieldsHtml = `
+            <div id="tab-panel-${currentTab.id}" class="tab-content">
+                <div class="flex justify-between items-center mb-5 flex-wrap gap-3">
+                    <h2 class="text-xl font-semibold flex items-center gap-2">
+                        <i class="fa ${getIconForTab(currentTab.name)} text-primary"></i> 
+                        ${escapeHtml(currentTab.name)}
+                        <span class="text-sm text-gray-400 font-normal ml-2">(字段支持增删改)</span>
+                    </h2>
+                    <button class="add-field-btn bg-primary/10 text-primary hover:bg-primary hover:text-white transition px-4 py-2 rounded-lg flex items-center gap-2 text-sm font-medium">
+                        <i class="fa fa-plus"></i> 添加新字段
+                    </button>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-5" id="fieldsGrid">
+        `;
+        if (fields.length === 0) {
+            fieldsHtml += `<div class="col-span-2 text-center py-12 bg-gray-50 rounded-xl border border-dashed border-gray-300 text-gray-400">
+                            <i class="fa fa-database text-3xl mb-2 block"></i> 暂无字段，点击上方“添加新字段”创建
+                           </div>`;
+        } else {
+            fields.forEach(field => {
+                fieldsHtml += renderFieldItemHtml(field, currentTab.id);
+            });
+        }
+        fieldsHtml += `</div></div>`;
+        container.innerHTML = fieldsHtml;
+        restoreFieldValues(currentTab.id);
+        bindFieldActions(currentTab.id);
+        const addBtn = container.querySelector('.add-field-btn');
+        if (addBtn) addBtn.onclick = () => openAddFieldModal(currentTab.id);
+    }
+
+    function renderFieldItemHtml(field, tabId) {
+        const requiredMark = field.required ? '<span class="required-star">*</span>' : '';
+        let inputHtml = '';
+        const fieldIdAttr = `data-field-id="${field.id}"`;
+        const commonClass = "w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none transition bg-white";
+        if (field.type === 'select') {
+            let options = field.options || [];
+            let optsHtml = '<option value="">请选择</option>';
+            options.forEach(opt => {
+                optsHtml += `<option value="${escapeHtml(opt)}">${escapeHtml(opt)}</option>`;
+            });
+            inputHtml = `<select ${fieldIdAttr} name="${field.id}" class="${commonClass}" ${field.required ? 'required' : ''}>${optsHtml}</select>`;
+        } else if (field.type === 'textarea') {
+            inputHtml = `<textarea ${fieldIdAttr} rows="2" class="${commonClass}" placeholder="${escapeHtml(field.placeholder || '')}"></textarea>`;
+        } else if (field.type === 'number') {
+            inputHtml = `<input type="number" ${fieldIdAttr} class="${commonClass}" placeholder="${escapeHtml(field.placeholder || '')}" step="any">`;
+        } else {
+            inputHtml = `<input type="text" ${fieldIdAttr} class="${commonClass}" placeholder="${escapeHtml(field.placeholder || '')}">`;
+        }
+        return `
+            <div class="field-card" data-field-id-wrapper="${field.id}">
+                <div class="flex justify-between items-start gap-2">
+                    <label class="block text-sm font-semibold text-gray-700 mb-1 flex items-center gap-1">
+                        ${escapeHtml(field.label)} ${requiredMark}
+                    </label>
+                    <div class="flex gap-1 shrink-0">
+                        <button class="edit-field-btn text-gray-500 hover:text-primary transition p-1 rounded" data-field-id="${field.id}" title="编辑字段">
+                            <i class="fa fa-pencil-square-o"></i>
+                        </button>
+                        <button class="delete-field-btn text-gray-500 hover:text-red-600 transition p-1 rounded" data-field-id="${field.id}" title="删除字段">
+                            <i class="fa fa-trash-o"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="mt-1">
+                    ${inputHtml}
+                </div>
+            </div>
+        `;
+    }
+
+    function bindFieldActions(tabId) {
+        const container = document.getElementById(`tab-panel-${tabId}`);
+        if (!container) return;
+        container.querySelectorAll('.edit-field-btn').forEach(btn => {
+            btn.onclick = (e) => {
+                e.preventDefault();
+                const fieldId = btn.getAttribute('data-field-id');
+                const tab = tabs.find(t => t.id === tabId);
+                if (tab) {
+                    const field = tab.fields.find(f => f.id === fieldId);
+                    if (field) openEditFieldModal(tabId, field);
+                }
+            };
+        });
+        container.querySelectorAll('.delete-field-btn').forEach(btn => {
+            btn.onclick = (e) => {
+                e.preventDefault();
+                const fieldId = btn.getAttribute('data-field-id');
+                if (confirm('确定要删除该字段吗？')) {
+                    collectCurrentValuesFromDOM(tabId);
+                    const tab = tabs.find(t => t.id === tabId);
+                    if (tab) {
+                        const idx = tab.fields.findIndex(f => f.id === fieldId);
+                        if (idx !== -1) {
+                            tab.fields.splice(idx, 1);
+                            delete fieldValuesMap[getFieldStorageKey(tabId, fieldId)];
+                            persistAndRender();
+                        }
+                    }
+                }
+            };
+        });
+    }
+
+    function openAddFieldModal(tabId) {
+        const newLabel = prompt("请输入字段名称(标签):", "新字段");
+        if (!newLabel) return;
+        const fieldType = prompt("请选择字段类型 (text/select/number/date/textarea):", "text");
+        if (!fieldType) return;
+        let optionsArr = [];
+        if (fieldType === 'select') {
+            let optsStr = prompt("请输入下拉选项，用逗号分隔 (例如: 选项1,选项2,选项3):", "选项A,选项B");
+            if (optsStr) optionsArr = optsStr.split(',').map(s => s.trim());
+        }
+        const newField = {
+            id: generateId(),
+            label: newLabel,
+            type: fieldType,
+            required: confirm("是否设为必填字段？") ? true : false,
+            placeholder: `请输入${newLabel}`,
+            defaultValue: "",
+            options: optionsArr.length ? optionsArr : undefined
+        };
+        collectCurrentValuesFromDOM(tabId);
+        const tab = tabs.find(t => t.id === tabId);
+        if (tab) {
+            tab.fields.push(newField);
+            persistAndRender();
+        } else {
+            alert("未找到标签页");
+        }
+    }
+
+    function openEditFieldModal(tabId, field) {
+        const newLabel = prompt("编辑字段标签:", field.label);
+        if (!newLabel) return;
+        const newType = prompt("编辑字段类型 (text/select/number/date/textarea):", field.type);
+        if (!newType) return;
+        let newOptions = field.options || [];
+        if (newType === 'select') {
+            let optsStr = prompt("编辑下拉选项(逗号分隔):", (field.options || []).join(","));
+            if (optsStr !== null) newOptions = optsStr.split(',').map(s => s.trim());
+        }
+        const requiredFlag = confirm("是否必填? 当前状态：" + (field.required ? "是" : "否"));
+        collectCurrentValuesFromDOM(tabId);
+        field.label = newLabel;
+        field.type = newType;
+        field.options = newType === 'select' ? newOptions : undefined;
+        field.required = requiredFlag;
+        if (!field.placeholder) field.placeholder = `请输入${newLabel}`;
+        persistAndRender();
+    }
+
+    function addNewCustomTab() {
+        let tabName = prompt("请输入新标签页名称:", "自定义视图");
+        if (!tabName) return;
+        const newId = 'custom_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+        const newTab = {
+            id: newId,
+            name: tabName,
+            isBuiltin: false,
+            fields: []
+        };
+        if (activeTabId) collectCurrentValuesFromDOM(activeTabId);
+        tabs.push(newTab);
+        activeTabId = newId;
+        persistAndRender();
+    }
+
+    function showSaveData() {
+        if (activeTabId) collectCurrentValuesFromDOM(activeTabId);
+        persistOnly();
+        const allData = {};
+        tabs.forEach(tab => {
+            const tabData = {};
+            tab.fields.forEach(field => {
+                const key = getFieldStorageKey(tab.id, field.id);
+                tabData[field.label] = fieldValuesMap[key] || "";
+            });
+            allData[tab.name] = tabData;
+        });
+        console.log("=== 物料主数据完整快照 ===");
+        console.log(JSON.parse(JSON.stringify(allData)));
+        alert(`数据已保存至本地存储并导出到控制台。共 ${tabs.length} 个标签页。`);
+    }
+
+    // 监听所有输入框变化，实时保存字段值
+    function bindGlobalInputListener() {
+        document.getElementById('tabContentContainer')?.addEventListener('input', (e) => {
+            const target = e.target;
+            if (target && target.hasAttribute && target.hasAttribute('data-field-id')) {
+                const fieldId = target.getAttribute('data-field-id');
+                // 找到当前激活的 tabId
+                const currentTab = tabs.find(t => t.id === activeTabId);
+                if (currentTab) {
+                    let value = '';
+                    if (target.tagName === 'SELECT') value = target.value;
+                    else if (target.type === 'checkbox') value = target.checked ? 'true' : 'false';
+                    else value = target.value;
+                    const key = getFieldStorageKey(activeTabId, fieldId);
+                    fieldValuesMap[key] = value;
+                    persistOnly(); // 只保存，不重绘
+                }
+            }
+        });
+        // 处理select的change事件同样
+        document.getElementById('tabContentContainer')?.addEventListener('change', (e) => {
+            const target = e.target;
+            if (target && target.hasAttribute && target.hasAttribute('data-field-id')) {
+                const fieldId = target.getAttribute('data-field-id');
+                const currentTab = tabs.find(t => t.id === activeTabId);
+                if (currentTab) {
+                    let value = target.value;
+                    const key = getFieldStorageKey(activeTabId, fieldId);
+                    fieldValuesMap[key] = value;
+                    persistOnly();
+                }
+            }
+        });
+    }
+
+    function renderFullUI() {
+        renderTabNav();
+        renderActiveTabContent();
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return str.replace(/[&<>]/g, function(m) {
+            if (m === '&') return '&amp;';
+            if (m === '<') return '&lt;';
+            if (m === '>') return '&gt;';
+            return m;
+        });
+    }
+
+    // 页面启动
+    function init() {
+        initState();
+        renderFullUI();
+        bindGlobalInputListener();
+        document.getElementById('addNewTabBtn').onclick = () => addNewCustomTab();
+        document.getElementById('globalSaveBtn').onclick = () => showSaveData();
+        // 页面关闭前再保存一次
+        window.addEventListener('beforeunload', () => {
+            if (activeTabId) collectCurrentValuesFromDOM(activeTabId);
+            persistOnly();
+        });
+    }
+
+    init();
+</script>
+</body>
+</html>
